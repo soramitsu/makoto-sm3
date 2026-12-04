@@ -1,0 +1,195 @@
+fn rotate(word: u32, bits: u32) -> u32 {
+    let shift = bits & 31;
+    if shift == 0 { word } else { (word <<% shift) | (word >> (32 - shift)) }
+}
+fn compress(state: &mut [u32; 8], block: &[u8; 64]) {
+    let mut w = [0u32; 68];
+    let mut i: usize = 0;
+    while i < 16
+        decreases 16 - i
+    {
+        let at = 4 * i;
+        w[i] = ((block[at] as u32) << 24)
+            | ((block[at + 1] as u32) << 16)
+            | ((block[at + 2] as u32) << 8)
+            | (block[at + 3] as u32);
+        i += 1;
+    }
+    while i < 68
+        decreases 68 - i
+    {
+        let pre = w[i - 16] ^ w[i - 9] ^ rotate(w[i - 3], 15);
+        w[i] = pre ^ rotate(pre, 15) ^ rotate(pre, 23) ^ rotate(w[i - 13], 7) ^ w[i - 6];
+        i += 1;
+    }
+    let mut a = state[0];
+    let mut b = state[1];
+    let mut c = state[2];
+    let mut d = state[3];
+    let mut e = state[4];
+    let mut f = state[5];
+    let mut g = state[6];
+    let mut h = state[7];
+    i = 0;
+    while i < 64
+        decreases 64 - i
+    {
+        let t = if i < 16 { 0x79cc4519u32 } else { 0x7a879d8au32 };
+        let a12 = rotate(a, 12);
+        let ss1 = rotate(a12 +% e +% rotate(t, i as u32), 7);
+        let ss2 = ss1 ^ a12;
+        let ff = if i < 16 { a ^ b ^ c } else { (a & b) | (a & c) | (b & c) };
+        let gg = if i < 16 { e ^ f ^ g } else { (e & f) | ((!e) & g) };
+        let tt1 = ff +% d +% ss2 +% (w[i] ^ w[i + 4]);
+        let tt2 = gg +% h +% ss1 +% w[i];
+        d = c;
+        c = rotate(b, 9);
+        b = a;
+        a = tt1;
+        h = g;
+        g = rotate(f, 19);
+        f = e;
+        e = tt2 ^ rotate(tt2, 9) ^ rotate(tt2, 17);
+        i += 1;
+    }
+    let words = [a, b, c, d, e, f, g, h];
+    i = 0;
+    while i < 8
+        decreases 8 - i
+    {
+        state[i] = state[i] ^ words[i];
+        i += 1;
+    }
+}
+pub fn new() -> Sm3 {
+    Sm3 {
+        state: [
+            0x7380166fu32,
+            0x4914b2b9,
+            0x172442d7,
+            0xda8a0600,
+            0xa96f30bc,
+            0x163138aa,
+            0xe38dee4d,
+            0xb0fb0e4e,
+        ],
+        block: [0u8; 64],
+        bytes: 0,
+    }
+}
+pub fn update_range(ctx: &mut Sm3, data: &[u8], start: usize, end: usize) -> bool {
+    if start > end || end > data.len() {
+        return false;
+    }
+    let n = (end - start) as u64;
+    if n > 0x1fffffffffffffffu64 - ctx.bytes {
+        return false;
+    }
+    let mut used = (ctx.bytes % 64) as usize;
+    let mut i = start;
+    while i < end
+        decreases end - i
+    {
+        ctx.block[used] = data[i];
+        used += 1;
+        if used == 64 {
+            let block = ctx.block;
+            compress(&mut ctx.state, &block);
+            used = 0;
+        }
+        i += 1;
+    }
+    ctx.bytes += n;
+    true
+}
+pub fn update(ctx: &mut Sm3, data: &[u8]) -> bool {
+    let ok = update_range(&mut ctx, &data, 0, data.len());
+    ok
+}
+pub fn finalize(ctx: &Sm3) -> [u8; 32] {
+    let mut s = ctx.state;
+    let mut b = ctx.block;
+    let used = (ctx.bytes % 64) as usize;
+    b[used] = 128;
+    let mut i = used + 1;
+    while i < 64
+        decreases 64 - i
+    {
+        b[i] = 0;
+        i += 1;
+    }
+    if used >= 56 {
+        compress(&mut s, &b);
+        b = [0u8; 64];
+    }
+    let bits = ctx.bytes * 8;
+    i = 0;
+    while i < 8
+        decreases 8 - i
+    {
+        b[63 - i] = (bits >> ((i as u32) * 8)) as% u8;
+        i += 1;
+    }
+    compress(&mut s, &b);
+    let mut out = [0u8; 32];
+    i = 0;
+    while i < 32
+        decreases 32 - i
+    {
+        out[i] = (s[i / 4] >> (((3 - i % 4) as u32) * 8)) as% u8;
+        i += 1;
+    }
+    out
+}
+pub fn digest(data: &[u8]) -> [u8; 32] {
+    let mut ctx = new();
+    let ok = update(&mut ctx, &data);
+    // Every addressable Makoto slice fits the SM3 u64 bit count.
+    assert ok;
+    finalize(&ctx)
+}
+#[test]
+fn published_abc_and_rejected_range() {
+    let message = b"abc";
+    let mut state = new();
+    let first = update_range(&mut state, &message, 0, 1);
+    let bad = update_range(&mut state, &message, 2, 4);
+    let second = update_range(&mut state, &message, 1, 3);
+    let out = finalize(&state);
+    assert first && !bad && second;
+    assert out
+        == [
+            0x66u8,
+            0xc7,
+            0xf0,
+            0xf4,
+            0x62,
+            0xee,
+            0xed,
+            0xd9,
+            0xd1,
+            0xf2,
+            0xd4,
+            0x6b,
+            0xdc,
+            0x10,
+            0xe4,
+            0xe2,
+            0x41,
+            0x67,
+            0xc4,
+            0x87,
+            0x5c,
+            0xf2,
+            0xf7,
+            0xa2,
+            0x29,
+            0x7d,
+            0xa0,
+            0x2b,
+            0x8f,
+            0x4b,
+            0xa8,
+            0xe0,
+        ];
+}

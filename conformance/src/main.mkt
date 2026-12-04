@@ -1,0 +1,35 @@
+fn main()
+    uses io
+{
+    let mut bytes = [0u8; 257];
+    let mut i: usize = 0;
+    while i < bytes.len()
+        decreases bytes.len() - i
+    {
+        bytes[i] = (17 * i + 3) as% u8;
+        i += 1;
+    }
+    let mut n: usize = 0;
+    while n <= bytes.len()
+        decreases bytes.len() + 1 - n
+    {
+        let mut ctx = sm3::new();
+        let split = n / 3;
+        let a = sm3::update_range(&mut ctx, &bytes, 0, split);
+        let b = sm3::update_range(&mut ctx, &bytes, split, n);
+        assert a && b;
+        let digest = sm3::finalize(&ctx);
+        i = 0;
+        while i < 32
+            decreases 32 - i
+        {
+            if i > 0 {
+                print_str(" ");
+            }
+            print_uint(digest[i] as u64);
+            i += 1;
+        }
+        println();
+        n += 1;
+    }
+}

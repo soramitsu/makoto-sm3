@@ -1,0 +1,14 @@
+/// Incremental SM3 with a 64-byte compression block and a big-endian bit count.
+pub struct Sm3 {
+    state: [u32; 8],
+    block: [u8; 64],
+    bytes: u64,
+}
+pub fn new() -> Sm3;
+/// Feed the half-open range. Invalid ranges or unrepresentable bit lengths leave the state unchanged.
+pub fn update_range(ctx: &mut Sm3, data: &[u8], start: usize, end: usize) -> bool;
+/// Feed an entire slice. The cumulative bit length must fit in u64.
+pub fn update(ctx: &mut Sm3, data: &[u8]) -> bool;
+/// Produce the 256-bit digest. The caller may continue using the original state.
+pub fn finalize(ctx: &Sm3) -> [u8; 32];
+pub fn digest(data: &[u8]) -> [u8; 32];
