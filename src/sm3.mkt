@@ -157,8 +157,11 @@ pub fn finalize(ctx: &Sm3) -> [u8; 32] {
         compress(&mut s, &b);
         b = [0u8; 64];
     }
-    let bits = ctx.bytes * 8;
-    i = 0;
+    finish(&mut s, &mut b, ctx.bytes)
+}
+fn finish(s: &mut [u32; 8], b: &mut [u8; 64], bytes: u64) -> [u8; 32] {
+    let bits = bytes * 8;
+    let mut i: usize = 0;
     while i < 8
         decreases 8 - i
     {
@@ -177,11 +180,26 @@ pub fn finalize(ctx: &Sm3) -> [u8; 32] {
     out
 }
 pub fn digest(data: &[u8]) -> [u8; 32] {
-    let mut ctx = new();
-    let ok = update(&mut ctx, &data);
-    // Every addressable Makoto slice fits the SM3 u64 bit count.
-    assert ok;
-    finalize(&ctx)
+    assert data.len() <= 0x1fffffffffffffffusize;
+    let mut s = new().state;
+    let blocks = data.len() / 64;
+    let _last = absorb_full(&mut s, &data, 0, blocks);
+    let mut block = [0u8; 64];
+    let used = data.len() % 64;
+    let start = data.len() - used;
+    let mut i: usize = 0;
+    while i < used
+        decreases used - i
+    {
+        block[i] = data[start + i];
+        i += 1;
+    }
+    block[used] = 128;
+    if used >= 56 {
+        compress(&mut s, &block);
+        block = [0u8; 64];
+    }
+    finish(&mut s, &mut block, data.len() as u64)
 }
 #[test]
 fn published_abc_and_rejected_range() {
