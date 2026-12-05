@@ -77,6 +77,27 @@ pub fn new() -> Sm3 {
         bytes: 0,
     }
 }
+/// Process consecutive full blocks, preserving the last block in the context.
+fn absorb_full(state: &mut [u32; 8], data: &[u8], start: usize, blocks: usize) -> [u8; 64] {
+    let mut block = [0u8; 64];
+    let mut i: usize = 0;
+    while i < blocks
+        decreases blocks - i
+    {
+        let at = start + i * 64;
+        let mut j: usize = 0;
+        while j < 64
+            decreases 64 - j
+        {
+            block[j] = data[at + j];
+            j += 1;
+        }
+        compress(&mut state, &block);
+        i += 1;
+    }
+    block
+}
+
 pub fn update_range(ctx: &mut Sm3, data: &[u8], start: usize, end: usize) -> bool {
     if start > end || end > data.len() {
         return false;
@@ -90,14 +111,28 @@ pub fn update_range(ctx: &mut Sm3, data: &[u8], start: usize, end: usize) -> boo
     while i < end
         decreases end - i
     {
-        ctx.block[used] = data[i];
-        used += 1;
-        if used == 64 {
-            let block = ctx.block;
-            compress(&mut ctx.state, &block);
-            used = 0;
+        if used == 0 && end - i >= 64 {
+            let blocks = (end - i) / 64;
+            ctx.block = absorb_full(&mut ctx.state, &data, i, blocks);
+            i += blocks * 64;
+        } else {
+            let space = 64 - used;
+            let count = if end - i < space { end - i } else { space };
+            let mut j: usize = 0;
+            while j < count
+                decreases count - j
+            {
+                ctx.block[used + j] = data[i + j];
+                j += 1;
+            }
+            used += count;
+            i += count;
+            if used == 64 {
+                let block = ctx.block;
+                compress(&mut ctx.state, &block);
+                used = 0;
+            }
         }
-        i += 1;
     }
     ctx.bytes += n;
     true
